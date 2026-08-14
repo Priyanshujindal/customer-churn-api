@@ -1,0 +1,21 @@
+# Byte-compiled / cache
+__pycache__/
+*.pyc
+*.pyo
+
+# Logs and generated outputs (regenerated on each run)
+logs/*.txt
+scored_customers.csv
+
+# Virtual environments
+venv/
+.venv/
+env/
+
+# OS / editor cruft
+.DS_Store
+.vscode/
+.idea/
+
+# NOTE: app/model.pkl and app/transformer.pkl are intentionally NOT
+# ignored — they are required submission artifacts.

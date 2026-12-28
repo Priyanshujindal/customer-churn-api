@@ -1,7 +1,28 @@
-# Customer Churn API
+# Customer Churn API & Frontend
 
-Deploys a trained Random Forest churn model as a real-time Flask API, with
-a batch scoring script that scores a CSV of customers by calling that API.
+## Overview
+
+This application predicts customer churn using a trained Random Forest classifier and a scikit-learn preprocessing pipeline (`SimpleImputer` + `OneHotEncoder`). It provides:
+
+- **Real-time REST API ([app/main.py](app/main.py))**: A Flask service exposing `GET /health` for liveness and training metrics, and `POST /predict` to return churn probability and a `Yes`/`No` prediction for a single customer.
+- **Interactive Web UI ([frontend.py](frontend.py))**: A Streamlit frontend where users can enter customer profile, service, and billing details to get live predictions from the Flask API.
+- **Batch Scoring ([batch.py](batch.py))**: A CLI script that scores a CSV of customers against `/predict`, writes results to `scored_customers.csv`, and logs summary statistics.
+
+## Workflow
+
+```mermaid
+flowchart LR
+    data["gold_churn_data.csv"] --> train["train_model.py"]
+    train --> artifacts["transformer.pkl & model.pkl"]
+    artifacts --> api["Flask API (app/main.py)"]
+
+    ui["Streamlit UI (frontend.py)"] -- "POST /predict" --> api
+    batch["Batch Script (batch.py)"] -- "POST /predict" --> api
+
+    api -- "JSON prediction" --> ui
+    api -- "JSON prediction" --> batch
+    batch --> out["scored_customers.csv"]
+```
 
 ## Project structure
 
@@ -10,18 +31,23 @@ customer-churn-api/
 │
 ├── app/
 │   ├── __init__.py          # empty, makes 'app' a module
-│   ├── main.py               # Flask application (run via `python -m app.main`)
-│   ├── model.pkl              # trained churn model
-│   ├── transformer.pkl        # preprocessing pipeline (ColumnTransformer)
-│   └── utils.py                # JSON -> DataFrame + prediction helpers
+│   ├── main.py              # Flask application (run via `python -m app.main`)
+│   ├── model.pkl            # trained churn model
+│   ├── model_metadata.json  # training feature lists and test metrics
+│   ├── transformer.pkl      # preprocessing pipeline (ColumnTransformer)
+│   └── utils.py             # JSON -> DataFrame + prediction helpers
 │
 ├── test_data/
-│   ├── sample_input.json      # JSON input for /predict
-│   └── all_customers.csv      # CSV input for batch scoring
+│   ├── sample_input.json    # JSON input for /predict
+│   └── all_customers.csv    # CSV input for batch scoring
 │
-├── batch.py                   # batch scoring script
-├── train_model.py             # trains the model + pipeline, writes app/model.pkl & transformer.pkl
+├── frontend.py              # Streamlit UI (run via `streamlit run frontend.py`)
+├── batch.py                 # batch scoring script
+├── train_model.py           # trains the model + pipeline, writes app/model.pkl & transformer.pkl
 ├── requirements.txt
+├── Procfile                 # Render/Heroku process definition
+├── render.yaml              # Render Blueprint configuration
+├── runtime.txt              # Python runtime version
 ├── README.md
 └── .gitignore
 ```
@@ -74,7 +100,19 @@ single-row DataFrame, applies `transformer.pkl` (the same
 `SimpleImputer` + `OneHotEncoder` pipeline fit during training), and
 passes the transformed array to `model.pkl`.
 
-## 2. Run batch scoring
+## 2. Run the Streamlit frontend
+
+With the Flask API running in another terminal (or pointing to a deployed API URL):
+
+```bash
+streamlit run frontend.py
+```
+
+The UI opens at `http://localhost:8501`. You can configure the backend URL via
+the **Flask API URL** field in the sidebar or the `CHURN_API_URL` environment
+variable (defaults to `http://localhost:8000`).
+
+## 3. Run batch scoring
 
 With the API running in another terminal:
 
@@ -91,24 +129,6 @@ churn probability to `logs/batch_log.txt`.
 customers) scored 100/100 successfully with 0 failures; average predicted
 churn probability was 0.393.
 
-## Deploying to a public URL
-
-This is optional — the assignment's auto-grader only needs `python -m app.main`
-to work locally on `localhost:8000`, which it does. But if you want a real,
-shareable API link, this repo includes `Procfile` and `render.yaml` so it
-deploys to [Render](https://render.com) with no code changes:
-
-1. Push this repo to GitHub.
-2. On Render: **New +** → **Blueprint** → connect the repo. Render reads
-   `render.yaml` automatically and configures the build/start commands.
-3. Deploy. Render assigns a URL like `https://customer-churn-api.onrender.com`.
-4. Test it: `POST https://<your-url>/predict` with the same JSON body as
-   `test_data/sample_input.json`.
-
-The app binds to `$PORT` when that environment variable is set (as Render
-does), and falls back to `8000` otherwise — so the exact same code satisfies
-both the grader and a real deployment.
-
 ## Model performance (held-out test set)
 
 | Metric    | Score  |
@@ -117,61 +137,3 @@ both the grader and a real deployment.
 | Precision | 0.526  |
 | Recall    | 0.773  |
 | F1 Score  | 0.626  |
-
----
-
-## Maintenance Plan
-
-### 🧠 Retraining
-
-Retrain quarterly at minimum, and off-cycle if the batch logs show the
-average predicted churn probability drifting more than ~10 points from
-its recent baseline, or if a new product/contract type appears that the
-current categorical encoding doesn't cover. To retrain: refresh
-`gold_churn_data.csv` with current customer data, run `train_model.py`,
-and compare the new `model_metadata.json` test metrics against the
-currently deployed model's — only replace `app/model.pkl` and
-`app/transformer.pkl` if recall holds without a large precision drop
-(recall matters more here since a missed churner costs more than a
-false alarm). Once a model and pipeline are approved, redeploy by
-restarting `python -m app.main` so it loads the new artifacts. Always
-retrain the model and the transformer together — encoding categories
-and imputer means must stay in sync with what the model was fit on, or
-predictions will silently degrade. Keep the previous `model.pkl` /
-`transformer.pkl` pair backed up so a bad retrain can be rolled back
-immediately by restoring the old files and restarting the API.
-
-### 📉 Drift detection
-
-Watch two signals from `batch.py`'s own output over time: the average
-churn probability logged after each run, and the failure count. A
-sustained shift in average probability (not just day-to-day noise)
-suggests either the customer population or the model's behavior has
-changed and warrants investigation before it's trusted further. A rising
-failure count usually points to a schema mismatch — e.g. a new
-categorical value the encoder wasn't fit on — rather than model drift
-itself, and should be checked first. Longer term, compare the
-distribution of key inputs (tenure, MonthlyCharges, Contract mix) in
-each new batch against the distribution in `gold_churn_data.csv`; a
-large shift means the model is increasingly being asked to extrapolate
-beyond what it learned from. The most reliable check is periodically
-joining past predictions against actual observed churn once outcomes
-are known, and recomputing precision/recall against the numbers in this
-README — a meaningful drop is the clearest signal it's time to retrain.
-
-### 🗃 Versioning
-
-Treat `app/model.pkl` and `app/transformer.pkl` as a matched pair that
-always change together — never update one without the other, since a
-transformer fit on old categories won't line up with what a newer model
-expects. Tag each retrain with a short changelog entry (date, data
-snapshot used, reason for retraining, before/after metrics from
-`model_metadata.json`) so it's possible to trace why predictions shifted
-on any given date. Before overwriting the deployed `.pkl` files, keep a
-timestamped copy of the previous pair (e.g.
-`model_2026-08-14.pkl`) so a regression can be rolled back by restoring
-files rather than re-running training under time pressure. If the
-`/predict` request or response schema ever needs to change in a
-breaking way, introduce it as a new route (`/v2/predict`) instead of
-altering `/predict`, so anything already integrated against the current
-API doesn't silently break.

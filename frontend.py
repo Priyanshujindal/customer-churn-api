@@ -29,7 +29,8 @@ with st.sidebar:
 
     if st.button("Check API Health"):
         try:
-            resp = requests.get(f"{api_url}/health", timeout=5)
+            with st.spinner("Checking API health (Render free tier may take ~30-60s to wake up)..."):
+                resp = requests.get(f"{api_url}/health", timeout=60)
             resp.raise_for_status()
             data = resp.json()
             st.success(f"API is {data.get('status', 'ok')}")
@@ -123,7 +124,8 @@ if submitted:
     }
 
     try:
-        resp = requests.post(f"{api_url}/predict", json=payload, timeout=10)
+        with st.spinner("Predicting churn (if Render is waking from sleep, this may take up to ~60s)..."):
+            resp = requests.post(f"{api_url}/predict", json=payload, timeout=60)
         if resp.status_code != 200:
             st.error(f"API error ({resp.status_code}): {resp.text}")
         else:
